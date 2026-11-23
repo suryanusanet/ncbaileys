@@ -86,6 +86,55 @@ async function loadMedia(media: { id?: string; link?: string }) {
   return Buffer.from(mediaResponse.data)
 }
 
+// Seperti loadMedia, ditambah mimetype (dibutuhkan audio: voice note memakai ogg/opus)
+async function loadMediaWithMime(media: {
+  id?: string
+  link?: string
+  mime_type?: string
+}) {
+  if (media.link) {
+    const ext = path.extname(new URL(media.link).pathname).toLowerCase()
+    const byExt: Record<string, string> = {
+      '.ogg': 'audio/ogg; codecs=opus',
+      '.opus': 'audio/ogg; codecs=opus',
+      '.mp3': 'audio/mpeg',
+      '.m4a': 'audio/mp4',
+      '.aac': 'audio/aac',
+      '.webp': 'image/webp',
+    }
+    return {
+      data: { url: media.link },
+      mimetype: media.mime_type ?? byExt[ext] ?? 'audio/mp4',
+    }
+  }
+  const mediaUrlResponse = await axios.get(
+    `${MEDIA_BASE_URL}/${media.id}/${media.id}.json`,
+  )
+  const mediaResponse = await axios.get(mediaUrlResponse.data.url, {
+    responseType: 'arraybuffer',
+  })
+  return {
+    data: Buffer.from(mediaResponse.data),
+    mimetype: String(
+      mediaUrlResponse.data.mime_type || media.mime_type || 'audio/mp4',
+    ),
+  }
+}
+
+// kontak format WhatsApp Cloud API -> vCard
+function toVCard(contact: any) {
+  const name = contact?.name?.formatted_name || contact?.name?.first_name || ''
+  const lines = ['BEGIN:VCARD', 'VERSION:3.0', `FN:${name}`]
+  for (const p of contact?.phones ?? []) {
+    const waid = p.wa_id ? `;waid=${p.wa_id}` : ''
+    lines.push(
+      `TEL;type=${(p.type || 'CELL').toUpperCase()}${waid}:${p.phone || p.wa_id || ''}`,
+    )
+  }
+  lines.push('END:VCARD')
+  return { displayName: name, vcard: lines.join('\n') }
+}
+
 export async function postPresence(c: Context) {
   const phoneId = c.req.param('phoneId')
   if (!sockReady[phoneId]) {
@@ -197,95 +246,168 @@ export async function postMessage(c: Context) {
       payload.document?.caption
     await simulateTyping(phoneId, to, typingText)
   }
-  if (payload.type == 'text') {
-    if (quoted) {
-      console.log('quoted message:')
-      console.log(JSON.stringify(quoted, null, 2))
-      console.log('-- eof quoted message --')
-      sent = await sock[phoneId].sendMessage(
-        to,
-        {
-          text: payload.text.body,
-        },
-        { quoted },
-      )
-    } else {
-      sent = await sock[phoneId].sendMessage(to, {
-        text: payload.text.body,
-      })
-    }
-  } else if (payload.type == 'image') {
-    try {
-      const media = await loadMedia(payload.image)
+  try {
+    if (payload.type == 'text') {
       if (quoted) {
-        sent = await sock[phoneId].sendMessage(
-          `${payload.to}@s.whatsapp.net`,
-          {
-            image: media,
-            caption: payload.image.caption,
-          },
-          { quoted },
-        )
-      } else {
-        sent = await sock[phoneId].sendMessage(to, {
-          image: media,
-          caption: payload.image.caption,
-        })
-      }
-    } catch (error) {
-      console.log('Error fetching media: ', error)
-      return c.json({ message: 'Failed to fetch media' }, 500)
-    }
-  } else if (payload.type == 'video') {
-    try {
-      const media = await loadMedia(payload.video)
-      if (quoted) {
-        sent = await sock[phoneId].sendMessage(
-          `${payload.to}@s.whatsapp.net`,
-          {
-            video: media,
-            caption: payload.video.caption,
-            gifPlayback: true,
-          },
-          { quoted },
-        )
-      } else {
-        sent = await sock[phoneId].sendMessage(to, {
-          video: media,
-          caption: payload.video.caption,
-          gifPlayback: true,
-        })
-      }
-    } catch (error) {
-      console.log('Error fetching media: ', error)
-      return c.json({ message: 'Failed to fetch media' }, 500)
-    }
-  } else if (payload.type == 'document') {
-    try {
-      const media = await loadMedia(payload.document)
-      if (quoted) {
+        console.log('quoted message:')
+        console.log(JSON.stringify(quoted, null, 2))
+        console.log('-- eof quoted message --')
         sent = await sock[phoneId].sendMessage(
           to,
           {
-            document: media,
-            caption: payload.document.caption,
-            fileName: payload.document.filename,
+            text: payload.text.body,
           },
           { quoted },
         )
       } else {
         sent = await sock[phoneId].sendMessage(to, {
-          document: media,
-          caption: payload.document.caption,
-          fileName: payload.document.filename,
+          text: payload.text.body,
         })
       }
-    } catch (error) {
-      console.log('Error fetching media: ', error)
-      return c.json({ message: 'Failed to fetch media' }, 500)
+    } else if (payload.type == 'image') {
+      try {
+        const media = await loadMedia(payload.image)
+        if (quoted) {
+          sent = await sock[phoneId].sendMessage(
+            `${payload.to}@s.whatsapp.net`,
+            {
+              image: media,
+              caption: payload.image.caption,
+            },
+            { quoted },
+          )
+        } else {
+          sent = await sock[phoneId].sendMessage(to, {
+            image: media,
+            caption: payload.image.caption,
+          })
+        }
+      } catch (error) {
+        console.log('Error fetching media: ', error)
+        return c.json({ message: 'Failed to fetch media' }, 500)
+      }
+    } else if (payload.type == 'video') {
+      try {
+        const media = await loadMedia(payload.video)
+        if (quoted) {
+          sent = await sock[phoneId].sendMessage(
+            `${payload.to}@s.whatsapp.net`,
+            {
+              video: media,
+              caption: payload.video.caption,
+              gifPlayback: true,
+            },
+            { quoted },
+          )
+        } else {
+          sent = await sock[phoneId].sendMessage(to, {
+            video: media,
+            caption: payload.video.caption,
+            gifPlayback: true,
+          })
+        }
+      } catch (error) {
+        console.log('Error fetching media: ', error)
+        return c.json({ message: 'Failed to fetch media' }, 500)
+      }
+    } else if (payload.type == 'document') {
+      try {
+        const media = await loadMedia(payload.document)
+        if (quoted) {
+          sent = await sock[phoneId].sendMessage(
+            to,
+            {
+              document: media,
+              caption: payload.document.caption,
+              fileName: payload.document.filename,
+            },
+            { quoted },
+          )
+        } else {
+          sent = await sock[phoneId].sendMessage(to, {
+            document: media,
+            caption: payload.document.caption,
+            fileName: payload.document.filename,
+          })
+        }
+      } catch (error) {
+        console.log('Error fetching media: ', error)
+        return c.json({ message: 'Failed to fetch media' }, 500)
+      }
+    } else if (payload.type == 'audio' || payload.type == 'sticker') {
+      let media
+      try {
+        media = await loadMediaWithMime(payload[payload.type])
+      } catch (error) {
+        console.log('Error fetching media: ', error)
+        return c.json({ message: 'Failed to fetch media' }, 500)
+      }
+      const content =
+        payload.type == 'audio'
+          ? {
+              audio: media.data,
+              mimetype: media.mimetype,
+              // ogg/opus dikirim sebagai voice note
+              ptt: media.mimetype.startsWith('audio/ogg'),
+            }
+          : { sticker: media.data }
+      sent = await sock[phoneId].sendMessage(
+        to,
+        content,
+        quoted ? { quoted } : {},
+      )
+    } else if (payload.type == 'location') {
+      sent = await sock[phoneId].sendMessage(
+        to,
+        {
+          location: {
+            degreesLatitude: Number(payload.location.latitude),
+            degreesLongitude: Number(payload.location.longitude),
+            name: payload.location.name,
+            address: payload.location.address,
+          },
+        },
+        quoted ? { quoted } : {},
+      )
+    } else if (payload.type == 'contacts') {
+      const cards = (payload.contacts ?? []).map(toVCard)
+      if (cards.length === 0) {
+        return c.json({ message: 'contacts is empty' }, 400)
+      }
+      sent = await sock[phoneId].sendMessage(
+        to,
+        {
+          contacts: {
+            displayName:
+              cards.length === 1
+                ? cards[0].displayName
+                : `${cards.length} kontak`,
+            contacts: cards.map((card: any) => ({ vcard: card.vcard })),
+          },
+        },
+        quoted ? { quoted } : {},
+      )
+    } else if (payload.type == 'reaction') {
+      if (!payload.reaction?.message_id) {
+        return c.json({ message: 'reaction.message_id is required' }, 400)
+      }
+      sent = await sock[phoneId].sendMessage(to, {
+        react: {
+          text: payload.reaction.emoji ?? '',
+          key: {
+            remoteJid: to,
+            id: payload.reaction.message_id,
+            fromMe: payload.reaction.from_me === true,
+          },
+        },
+      })
+    } else {
+      return c.json({ message: 'unable to proceed' }, 402)
     }
-  } else {
-    return c.json({ message: 'unable to proceed' }, 402)
+  } catch (error: any) {
+    // error Baileys dikembalikan sebagai JSON (bukan halaman 500 Hono) agar klien bisa membacanya
+    console.log('Error sending message: ', error)
+    return c.json({ error: { message: `${error?.message ?? error}` } }, 500)
   }
 
   const response = JSON.parse(SEND_RESPONSE_TEMPLATE)
