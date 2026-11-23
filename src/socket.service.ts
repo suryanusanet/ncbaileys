@@ -44,6 +44,11 @@ export async function startSock(session: string) {
   sock[session].ev.on('creds.update', saveCreds)
   sock[session].ev.on('connection.update', async (update: any) => {
     const { connection, lastDisconnect } = update
+    // siap mengirim begitu tersambung, tidak menunggu pesan masuk pertama
+    // (sebelumnya semua kiriman setelah restart gagal "socket is not ready")
+    if (connection === 'open') {
+      sockReady[session] = true
+    }
     if (connection === 'close') {
       sockReady[session] = false
       if (
