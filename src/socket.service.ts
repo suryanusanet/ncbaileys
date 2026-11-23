@@ -13,12 +13,46 @@ import { type Boom } from '@hapi/boom'
 import { v4 as uuidv4 } from 'uuid'
 import fs from 'fs/promises'
 import path from 'path'
-import { connect, StringCodec } from 'nats'
+import { connect, StringCodec, type NatsConnection } from 'nats'
 import { uploadMedia } from './utils'
-import { LOG_DIR, NATS_SERVERS, NATS_TOKEN, SESSION_DIR } from './config'
+import {
+  LOG_DIR,
+  NATS_SERVERS,
+  NATS_TOKEN,
+  SESSION_DIR,
+  STATUS_EVENT_ACCOUNTS,
+} from './config'
 import { loadMessage, saveMessage } from './valkey-mongo-store'
 
 export const sock: any = {}
+
+// status terakhir per pesan, agar receipt berulang (per perangkat penerima) tidak dikirim ulang
+const lastStatus = new Map<string, number>()
+const LAST_STATUS_MAX = 10_000
+
+function isNewStatus(key: string, status: number) {
+  const prev = lastStatus.get(key)
+  // 0 = ERROR selalu diteruskan; selain itu hanya status yang naik (sent -> delivered -> read)
+  if (status !== 0 && prev !== undefined && prev >= status) {
+    return false
+  }
+  lastStatus.delete(key)
+  lastStatus.set(key, status)
+  if (lastStatus.size > LAST_STATUS_MAX) {
+    lastStatus.delete(lastStatus.keys().next().value!)
+  }
+  return true
+}
+
+let statusConn: NatsConnection | null = null
+const sc = StringCodec()
+
+async function publishEvent(subject: string, data: unknown) {
+  if (!statusConn || statusConn.isClosed()) {
+    statusConn = await connect({ servers: NATS_SERVERS, token: NATS_TOKEN })
+  }
+  await statusConn.jetstream().publish(subject, sc.encode(JSON.stringify(data)))
+}
 export const sockReady: any = {}
 
 export async function startSock(session: string) {
@@ -60,6 +94,38 @@ export async function startSock(session: string) {
         console.log('Connection closed. You are logged out.')
         await fs.rm(sessionPath, { recursive: true })
       }
+    }
+  })
+
+  sock[session].ev.on('messages.update', async (updates: any[]) => {
+    if (!STATUS_EVENT_ACCOUNTS.includes(session)) {
+      return
+    }
+    try {
+      const out = []
+      for (const u of updates ?? []) {
+        const status = u?.update?.status
+        if (!u?.key?.fromMe || !u.key.id || typeof status !== 'number') {
+          continue
+        }
+        if (!isNewStatus(`${session}:${u.key.id}`, status)) {
+          continue
+        }
+        out.push({
+          id: u.key.id,
+          remoteJid: u.key.remoteJid,
+          remoteJidAlt: u.key.remoteJidAlt,
+          status,
+          timestamp: Math.floor(Date.now() / 1000),
+        })
+      }
+      if (out.length > 0) {
+        await publishEvent(`events.ncbaileys.${session}.messages_updated`, {
+          updates: out,
+        })
+      }
+    } catch (error) {
+      console.log('Error publishing message status: ', error)
     }
   })
 

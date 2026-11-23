@@ -26,3 +26,10 @@ export const VALKEY_PORT = Number(process.env.VALKEY_PORT || 6379)
 export const TYPING_MS_PER_CHAR = Number(process.env.TYPING_MS_PER_CHAR || 50)
 export const TYPING_MIN_MS = Number(process.env.TYPING_MIN_MS || 1000)
 export const TYPING_MAX_MS = Number(process.env.TYPING_MAX_MS || 5000)
+
+// Akun yang status pesan keluarnya (terkirim/dibaca) dipublikasikan ke NATS sebagai
+// events.ncbaileys.<akun>.messages_updated. JSON array msisdn; kosong = mati. Processor harus sudah
+// mengenali event ini sebelum diaktifkan.
+export const STATUS_EVENT_ACCOUNTS: string[] = JSON.parse(
+  process.env.STATUS_EVENT_ACCOUNTS || '[]',
+)
