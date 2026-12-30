@@ -4,10 +4,22 @@ import { extension } from 'mime-types'
 import crypto from 'crypto'
 import { MEDIA_BASE_URL, MEDIA_DIR } from './config'
 
+function mediaExtension(mimeType: string) {
+  // mime-types memberi "oga" untuk audio/ogg, sedangkan pemutar umumnya mengenal .ogg
+  if (`${mimeType}`.startsWith('audio/ogg')) {
+    return 'ogg'
+  }
+  return extension(mimeType) || 'bin'
+}
+
 export async function uploadMedia({ name, mimeType, buffer }: any) {
   let mediaId = Date.now()
+  // nama dokumen berasal dari pengirim: buang bagian folder agar tidak keluar dari MEDIA_DIR
+  const baseName = path.basename(`${name}`.replace(/\\/g, '/')) || 'file'
   const mediaFileName =
-    path.extname(name) === '' ? `${name}.${extension(mimeType)}` : name
+    path.extname(baseName) === ''
+      ? `${baseName}.${mediaExtension(mimeType)}`
+      : baseName
   let storeDir = ''
   while (true) {
     if (`${mediaId}.json` === mediaFileName) {

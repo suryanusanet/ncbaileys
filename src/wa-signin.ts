@@ -1,7 +1,6 @@
 import {
   Browsers,
   DisconnectReason,
-  fetchLatestBaileysVersion,
   makeWASocket,
   useMultiFileAuthState,
 } from 'baileys'
@@ -11,6 +10,7 @@ import QRCode from 'qrcode'
 import fs from 'fs/promises'
 import path from 'path'
 import { SESSION_DIR } from './config'
+import { RECONNECT_DELAY_MS, resolveWhatsAppVersion } from './wa-version'
 
 async function main() {
   const phone = process.argv[2]
@@ -19,7 +19,8 @@ async function main() {
     console.log('node wa-sign.js WAAccount')
     process.exit()
   }
-  const { version } = await fetchLatestBaileysVersion()
+  const version = await resolveWhatsAppVersion()
+  console.log(`[WhatsApp] Menggunakan versi WA Web: ${version.join('.')}`)
 
   const sessionPath = path.join(SESSION_DIR, phone)
   await fs.mkdir(sessionPath, { recursive: true })
@@ -44,7 +45,11 @@ async function main() {
         (lastDisconnect?.error as Boom)?.output?.statusCode !==
         DisconnectReason.loggedOut
       ) {
-        main()
+        setTimeout(() => {
+          main().catch((err) =>
+            console.error('[WhatsApp] Gagal melakukan reconnect socket:', err),
+          )
+        }, RECONNECT_DELAY_MS)
         return
       }
       console.log('Connection closed, you are logged out')
