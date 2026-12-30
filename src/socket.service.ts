@@ -1,6 +1,5 @@
 import {
   Browsers,
-  fetchLatestBaileysVersion,
   makeWASocket,
   downloadMediaMessage,
   useMultiFileAuthState,
@@ -23,6 +22,7 @@ import {
   STATUS_EVENT_ACCOUNTS,
 } from './config'
 import { loadMessage, saveMessage } from './valkey-mongo-store'
+import { RECONNECT_DELAY_MS, resolveWhatsAppVersion } from './wa-version'
 
 export const sock: any = {}
 
@@ -56,7 +56,8 @@ async function publishEvent(subject: string, data: unknown) {
 export const sockReady: any = {}
 
 export async function startSock(session: string) {
-  const { version } = await fetchLatestBaileysVersion()
+  const version = await resolveWhatsAppVersion()
+  console.log(`[WhatsApp] Menggunakan versi WA Web: ${version.join('.')}`)
 
   const sessionPath = path.join(SESSION_DIR, session)
   await fs.mkdir(sessionPath, { recursive: true })
@@ -89,7 +90,11 @@ export async function startSock(session: string) {
         (lastDisconnect?.error as Boom)?.output?.statusCode !==
         DisconnectReason.loggedOut
       ) {
-        startSock(session)
+        setTimeout(() => {
+          startSock(session).catch((err) =>
+            console.error('[WhatsApp] Gagal melakukan reconnect socket:', err),
+          )
+        }, RECONNECT_DELAY_MS)
       } else {
         console.log('Connection closed. You are logged out.')
         await fs.rm(sessionPath, { recursive: true })
